@@ -107,7 +107,8 @@ enum LeftoverFinder {
 
     // MARK: - Matching
 
-    private struct Context {
+    /// What is known about the app being uninstalled (internal for tests).
+    struct Context {
         let bundleID: String
         /// Bundle id has 3+ parts, so "<id>.something" entries can be trusted to belong to it.
         let bundleIDIsSpecific: Bool
@@ -177,7 +178,7 @@ enum LeftoverFinder {
         return set
     }
 
-    private static func context(for app: InstalledApp, otherApps: [InstalledApp]) -> Context {
+    static func context(for app: InstalledApp, otherApps: [InstalledApp]) -> Context {
         let bid = app.bundleID.lowercased()
         var names = Set<String>()
         var weak = Set<String>()
@@ -209,7 +210,7 @@ enum LeftoverFinder {
             appPath: app.url.standardizedFileURL.path)
     }
 
-    private static func match(_ entry: String, root: SearchRoot, ctx: Context) -> Confidence? {
+    static func match(_ entry: String, root: SearchRoot, ctx: Context) -> Confidence? {
         let base = strip(entry).lowercased()
         let bid = ctx.bundleID
         if !bid.isEmpty {
@@ -236,7 +237,7 @@ enum LeftoverFinder {
     }
 
     /// Inspects a launchd plist: does it run something inside the app, or declare the app as owner?
-    private static func launchdMatch(_ url: URL, ctx: Context, helpers: inout Set<String>) -> Confidence? {
+    static func launchdMatch(_ url: URL, ctx: Context, helpers: inout Set<String>) -> Confidence? {
         guard url.pathExtension == "plist",
               let data = try? Data(contentsOf: url),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]

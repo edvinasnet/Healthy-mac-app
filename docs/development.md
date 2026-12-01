@@ -4,6 +4,7 @@
 
 ```bash
 swift build                 # debug build
+swift test                  # unit tests (safety guard, leftover matching, scanner, shell)
 swift run                   # run without an app bundle (permissions attach to your terminal)
 ./scripts/build-app.sh      # release .app in build.noindex/HealthyMac.app
 ```

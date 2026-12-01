@@ -13,6 +13,12 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("Security"),
             ]
-        )
+        ),
+        .testTarget(
+            name: "HealthyMacTests",
+            dependencies: ["HealthyMac"],
+            path: "Tests/HealthyMacTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )

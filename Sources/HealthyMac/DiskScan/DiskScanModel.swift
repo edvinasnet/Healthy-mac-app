@@ -133,7 +133,11 @@ final class DiskScanModel {
 
     func selectJunk(olderThanDays days: Int) {
         let cutoff = Date().addingTimeInterval(-Double(days) * 86400)
-        junkSelected = Set(visibleJunk.filter { ($0.node.modified ?? .distantPast) < cutoff }.map(\.id))
+        // Unknown dates and hard-to-replace folders (archives, AI models) are left for the user.
+        junkSelected = Set(visibleJunk.filter { item in
+            guard item.node.junk?.precious != true, let modified = item.node.modified else { return false }
+            return modified < cutoff
+        }.map(\.id))
     }
 
     // MARK: - Removal
@@ -153,13 +157,19 @@ final class DiskScanModel {
         Task {
             let res = await Remover.remove(byPath.keys.map { URL(fileURLWithPath: $0) }, useTrash: useTrash)
             var freed: Int64 = 0
-            for path in res.removed {
+            // Parents before children, and nothing twice: an item inside an already removed
+            // folder is neither freed nor subtracted again.
+            var handled: [DirNode] = []
+            for (path, wasRemoved) in (res.removed.map { ($0, true) } + res.missing.map { ($0, false) })
+                .sorted(by: { $0.0.count < $1.0.count }) {
                 guard let node = byPath[path] else { continue }
-                freed += node.size
-                detach(node)
+                if handled.contains(where: { isDescendant(node, of: $0) }) { continue }
+                handled.append(node)
+                if wasRemoved { freed += node.size }
                 if current.map({ isDescendant($0, of: node) }) == true { current = node.parent }
+                detach(node)
             }
-            let gone = res.removed
+            let gone = res.gone
             func isGone(_ p: String) -> Bool { gone.contains { p == $0 || p.hasPrefix($0 + "/") } }
             junk.removeAll { isGone($0.path) }
             largeFiles.removeAll { isGone($0.path) }

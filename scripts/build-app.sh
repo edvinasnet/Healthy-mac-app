@@ -17,6 +17,11 @@ cp "$BIN" "$APP/Contents/MacOS/HealthyMac"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 
-codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
+# Hardened runtime: without it any process of the same user can load code into HealthyMac
+# (DYLD_INSERT_LIBRARIES) and use its Full Disk Access / App Management permissions.
+IDENTITY="${SIGN_IDENTITY:--}"
+if [ "$IDENTITY" = "-" ]; then TIMESTAMP="--timestamp=none"; else TIMESTAMP="--timestamp"; fi
+codesign --force --options runtime "$TIMESTAMP" \
+  --entitlements Resources/HealthyMac.entitlements --sign "$IDENTITY" "$APP"
 echo "Built $APP"
 echo "Install: cp -R \"$APP\" /Applications/"

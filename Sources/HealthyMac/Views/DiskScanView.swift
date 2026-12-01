@@ -170,6 +170,8 @@ private struct RemoveBar: View {
             .disabled(selectedCount == 0 || isRemoving)
             .confirmationDialog("Delete \(selectedCount) item(s), \(FileSize.format(selectedSize))?", isPresented: $confirming) {
                 Button(useTrash ? "Move to Trash" : "Delete Permanently", role: .destructive) { onRemove(useTrash) }
+            } message: {
+                Text(useTrash ? Remover.trashCaveat : "This cannot be undone.")
             }
         }
     }
@@ -212,7 +214,7 @@ struct GeneratedListView: View {
             Divider()
             HStack {
                 Button("Select unused > 30 days") { model.selectJunk(olderThanDays: 30) }
-                    .help("Folders not modified for 30 days — likely old projects")
+                    .help("Folders with no file changed inside for 30 days — likely old projects. Archives and AI models are never included.")
                 Button("All") { model.junkSelected = Set(model.visibleJunk.map(\.id)) }
                 Button("None") { model.junkSelected = [] }
                 RemoveBar(selectedCount: model.junkSelected.count, selectedSize: model.junkSelectedSize,
@@ -378,7 +380,7 @@ struct ExplorerView: View {
                     model.remove([target], useTrash: useTrash)
                 }
             } message: { target in
-                Text(target.path)
+                Text(target.path + "\n" + (useTrash ? Remover.trashCaveat : "This cannot be undone."))
             }
         }
     }

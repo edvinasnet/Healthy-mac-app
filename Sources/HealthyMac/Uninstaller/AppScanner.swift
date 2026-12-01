@@ -39,7 +39,7 @@ enum AppScanner {
                 if let app = load(item), seen.insert(app.url.standardizedFileURL.path).inserted {
                     apps.append(app)
                 }
-            } else if depth < 2,
+            } else if depth < 3,
                       let v = try? item.resourceValues(forKeys: Set(keys)),
                       v.isDirectory == true, v.isSymbolicLink != true {
                 collect(in: item, depth: depth + 1, into: &apps, seen: &seen)

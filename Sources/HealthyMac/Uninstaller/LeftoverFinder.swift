@@ -109,7 +109,12 @@ enum LeftoverFinder {
 
     private struct Context {
         let bundleID: String
+        /// Bundle id has 3+ parts, so "<id>.something" entries can be trusted to belong to it.
+        let bundleIDIsSpecific: Bool
+        /// Names that identify the app: folders named like this are ticked.
         let names: Set<String>
+        /// Names only the app's Info.plist claims, or that other software also uses: listed, not ticked.
+        let weakNames: Set<String>
         let crashPrefixes: [String]
         let vendorPrefix: String?
         let teamID: String?
@@ -134,6 +139,16 @@ enum LeftoverFinder {
         return genericVendors.contains(v) ? nil : v
     }
 
+    /// Folders in the search roots that belong to macOS or to several apps at once. An app
+    /// calling itself one of these must not get the folder ticked.
+    private static let reservedNames: Set<String> = [
+        "addressbook", "mobilesync", "clouddocs", "knowledge", "callhistorydb", "callhistorytransactions",
+        "icloud", "syncservices", "dock", "accounts", "fileprovider", "crashreporter", "apple", "google",
+        "microsoft", "adobe", "mozilla", "jetbrains", "homebrew", "caches", "logs", "preferences",
+        "diagnosticreports", "byhost", "metadata", "networkserviceproxy", "differentialprivacy",
+        "animoji", "quicklook", "icdd", "contactssync", "default", "system", "library", "user", "data",
+    ]
+
     static func normalize(_ s: String) -> String {
         s.lowercased().filter { $0.isLetter || $0.isNumber }
     }
@@ -147,13 +162,40 @@ enum LeftoverFinder {
         return n
     }
 
-    private static func context(for app: InstalledApp) -> Context {
+    /// Names other installed apps go by: their own names plus the company and product parts
+    /// of their bundle ids ("com.google.Chrome" → "google", "chrome").
+    private static func foreignNames(for app: InstalledApp, among others: [InstalledApp]) -> Set<String> {
+        var set = Set<String>()
+        for other in others where other.id != app.id {
+            for candidate in [other.name, other.bundleName, other.executableName].compactMap({ $0 }) {
+                set.insert(normalize(candidate))
+            }
+            let parts = other.bundleID.lowercased().split(separator: ".")
+            if parts.count >= 2 { set.insert(normalize(String(parts[1]))) }
+            if let last = parts.last { set.insert(normalize(String(last))) }
+        }
+        return set
+    }
+
+    private static func context(for app: InstalledApp, otherApps: [InstalledApp]) -> Context {
         let bid = app.bundleID.lowercased()
         var names = Set<String>()
+        var weak = Set<String>()
         var crash: [String] = []
+        // Everything in Info.plist is chosen by the app's author. A name is only trusted when
+        // it also shows in the bundle's file name or bundle id, and nobody else goes by it.
+        let foreign = foreignNames(for: app, among: otherApps)
+        let fileName = normalize(app.url.deletingPathExtension().lastPathComponent)
+        let normalizedID = normalize(bid)
         for candidate in [app.name, app.bundleName, app.executableName].compactMap({ $0 }) {
             let n = normalize(candidate)
-            if n.count >= 3, !genericExecutables.contains(n) { names.insert(n) }
+            guard n.count >= 3, !genericExecutables.contains(n) else { continue }
+            let corroborated = n == fileName || normalizedID.contains(n)
+            if corroborated, !foreign.contains(n), !reservedNames.contains(n) {
+                names.insert(n)
+            } else {
+                weak.insert(n)
+            }
         }
         if let exec = app.executableName?.lowercased(), !genericExecutables.contains(exec) {
             crash.append(exec)
@@ -161,7 +203,8 @@ enum LeftoverFinder {
         crash.append(app.name.lowercased())
 
         return Context(
-            bundleID: bid, names: names, crashPrefixes: crash, vendorPrefix: vendorPrefix(of: bid),
+            bundleID: bid, bundleIDIsSpecific: bid.split(separator: ".").count >= 3,
+            names: names, weakNames: weak.subtracting(names), crashPrefixes: crash, vendorPrefix: vendorPrefix(of: bid),
             teamID: teamIdentifier(for: app.url)?.lowercased(),
             appPath: app.url.standardizedFileURL.path)
     }
@@ -170,7 +213,10 @@ enum LeftoverFinder {
         let base = strip(entry).lowercased()
         let bid = ctx.bundleID
         if !bid.isEmpty {
-            if base == bid || base.hasPrefix(bid + ".") || base.hasPrefix(bid + "-") || base.hasPrefix(bid + "_")
+            if base == bid { return .exact }
+            // Short ids ("com", "com.apple") are prefixes of other developers' data.
+            if ctx.bundleIDIsSpecific,
+               base.hasPrefix(bid + ".") || base.hasPrefix(bid + "-") || base.hasPrefix(bid + "_")
                 || base.hasSuffix("." + bid) || base.contains("." + bid + ".") {
                 return .exact
             }
@@ -183,6 +229,7 @@ enum LeftoverFinder {
         }
         let nb = normalize(base)
         if nb.count >= 3, ctx.names.contains(nb) { return .likely }
+        if nb.count >= 3, ctx.weakNames.contains(nb) { return .vendor }
         if root.kind == "Group Containers", let team = ctx.teamID, base.hasPrefix(team + ".") { return .vendor }
         if let v = ctx.vendorPrefix, base.hasPrefix(v) { return .vendor }
         return nil
@@ -195,7 +242,9 @@ enum LeftoverFinder {
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         else { return nil }
 
-        let program = (plist["Program"] as? String) ?? (plist["ProgramArguments"] as? [String])?.first
+        // Standardized: a raw "…/../…" string must not pass the prefix checks below.
+        let program = ((plist["Program"] as? String) ?? (plist["ProgramArguments"] as? [String])?.first)
+            .flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0).standardizedFileURL.path : nil }
         var associated: [String] = []
         if let s = plist["AssociatedBundleIdentifiers"] as? String { associated = [s] }
         if let a = plist["AssociatedBundleIdentifiers"] as? [String] { associated = a }
@@ -204,17 +253,27 @@ enum LeftoverFinder {
         let ownedByApp = !ctx.bundleID.isEmpty && associated.contains { $0.lowercased() == ctx.bundleID }
         guard pointsIntoApp || ownedByApp else { return nil }
 
-        if let program, program.hasPrefix("/Library/PrivilegedHelperTools/") { helpers.insert(program) }
+        // Only a tool directly inside the helper folder counts as this job's helper.
+        if let program, (program as NSString).deletingLastPathComponent == "/Library/PrivilegedHelperTools" {
+            helpers.insert(program)
+        }
         return .exact
     }
 
-    /// - Parameter otherApps: other installed apps; vendor matches are upgraded to `.likely`
-    ///   when no other installed app shares the vendor prefix.
-    static func find(for app: InstalledApp, otherApps: [InstalledApp] = []) -> [Leftover] {
-        let ctx = context(for: app)
-        let vendorShared = ctx.vendorPrefix.map { vp in
+    /// - Parameters:
+    ///   - otherApps: other installed apps; vendor matches are upgraded to `.likely`
+    ///     when no other installed app shares the vendor prefix.
+    ///   - appListComplete: false while the app list is missing or still loading. Without the
+    ///     full list nobody can tell whether vendor data is shared, so nothing is upgraded.
+    static func find(for app: InstalledApp, otherApps: [InstalledApp] = [], appListComplete: Bool = false) -> [Leftover] {
+        let ctx = context(for: app, otherApps: otherApps)
+        let vendorShared = !appListComplete || ctx.vendorPrefix.map { vp in
             otherApps.contains { $0.id != app.id && $0.bundleID.lowercased().hasPrefix(vp) }
         } ?? true
+        // Another copy of the app (or something posing as it) uses the same bundle id: the
+        // data belongs to both, so it is listed but never ticked.
+        let sharedID = !ctx.bundleID.isEmpty
+            && otherApps.contains { $0.id != app.id && $0.bundleID.lowercased() == ctx.bundleID }
         let fm = FileManager.default
         var results: [String: Leftover] = [:]
         var helpers = Set<String>()
@@ -222,6 +281,7 @@ enum LeftoverFinder {
         func add(_ url: URL, kind: String, confidence: Confidence) {
             let path = url.standardizedFileURL.path
             guard path != ctx.appPath, SafetyGuard.isSafe(url) else { return }
+            let confidence = sharedID ? Confidence.vendor : confidence
             if let existing = results[path], existing.confidence <= confidence { return }
             results[path] = Leftover(
                 url: url, kind: kind, confidence: confidence,

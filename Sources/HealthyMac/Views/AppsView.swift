@@ -143,7 +143,9 @@ struct AppsView: View {
                     model.removeChecked(useTrash: useTrash)
                 }
             } message: {
-                Text("\(model.checked.count) item(s), \(FileSize.format(model.checkedSize)). The app will be quit first if running.")
+                Text("\(model.checked.count) item(s), \(FileSize.format(model.checkedSize)). The app will be quit first if running."
+                    + (useTrash && model.checkedAdminCount > 0
+                        ? "\n\(model.checkedAdminCount) admin-owned item(s) will be deleted permanently, not moved to Trash." : ""))
             }
         }
         .padding(10)

@@ -25,47 +25,95 @@ enum Shell {
         ].joined(separator: ":")
     }()
 
+    /// Environment for child tools: extended PATH and "." as the decimal separator, so numeric
+    /// output (`ps %cpu`) parses the same under every locale.
+    static let environment: [String: String] = {
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = extendedPATH
+        // LC_ALL would override LC_NUMERIC; keep its language through LANG instead.
+        if let all = env.removeValue(forKey: "LC_ALL") {
+            for key in env.keys where key.hasPrefix("LC_") { env.removeValue(forKey: key) }
+            env["LANG"] = all
+        }
+        env["LC_NUMERIC"] = "C"
+        return env
+    }()
+
+    /// Collects a pipe's output without blocking, so a grandchild that keeps the pipe open
+    /// cannot hang the caller.
+    private final class PipeReader: @unchecked Sendable {
+        let pipe = Pipe()
+        private let lock = NSLock()
+        private var data = Data()
+        private let eof = DispatchSemaphore(value: 0)
+
+        func start() {
+            pipe.fileHandleForReading.readabilityHandler = { [self] handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    eof.signal()
+                } else {
+                    lock.withLock { data.append(chunk) }
+                }
+            }
+        }
+
+        func stop() { pipe.fileHandleForReading.readabilityHandler = nil }
+
+        /// Output so far; waits up to `wait` seconds for end-of-file.
+        func finish(wait: TimeInterval) -> Data {
+            if eof.wait(timeout: .now() + wait) == .timedOut { stop() }
+            return lock.withLock { data }
+        }
+    }
+
+    /// Runs a tool and waits for it. After `timeout` the tool gets SIGTERM, then SIGKILL.
     static func run(_ path: String, _ args: [String], timeout: TimeInterval = 15) -> Output {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = args
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = extendedPATH
-        process.environment = env
+        process.environment = environment
 
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
+        let out = PipeReader()
+        let err = PipeReader()
+        process.standardOutput = out.pipe
+        process.standardError = err.pipe
         process.standardInput = FileHandle.nullDevice
+
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        out.start()
+        err.start()
 
         do {
             try process.run()
         } catch {
+            out.stop()
+            err.stop()
             return Output(status: -1, stdout: "", stderr: error.localizedDescription)
         }
 
-        // Drain stderr concurrently so a full pipe buffer can't deadlock us.
-        var errData = Data()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
+        var timedOut = false
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            timedOut = true
+            process.terminate()
+            if exited.wait(timeout: .now() + 2) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 5)
+            }
         }
 
-        let killer = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        group.wait()
-        process.waitUntilExit()
-        killer.cancel()
+        // The tool is gone; anything still holding the pipes open gets a short grace period.
+        let outData = out.finish(wait: 2)
+        let errData = err.finish(wait: 0.5)
+        var stderr = String(decoding: errData, as: UTF8.self)
+        if timedOut, stderr.isEmpty { stderr = "Timed out after \(Int(timeout)) s" }
 
         return Output(
-            status: process.terminationStatus,
+            status: process.isRunning ? -1 : (timedOut && process.terminationStatus == 0 ? -1 : process.terminationStatus),
             stdout: String(decoding: outData, as: UTF8.self),
-            stderr: String(decoding: errData, as: UTF8.self)
+            stderr: stderr
         )
     }
 

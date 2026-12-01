@@ -3,6 +3,8 @@ import SwiftUI
 struct DockerView: View {
     @Bindable var model: DockerModel
     @State private var confirmAction: DockerClient.Action?
+    /// Containers the pending action applies to (captured when the user asked).
+    @State private var confirmIDs: [String] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,13 +21,15 @@ struct DockerView: View {
             }
         }
         .confirmationDialog(
-            "\(confirmAction?.rawValue.capitalized ?? "") \(model.selection.count) container(s)?",
+            "\(title(confirmAction)) \(confirmIDs.count) container(s)?",
             isPresented: Binding(get: { confirmAction != nil }, set: { if !$0 { confirmAction = nil } }),
             presenting: confirmAction
         ) { action in
-            Button(action.rawValue.capitalized, role: .destructive) {
-                model.perform(action, ids: Array(model.selection))
+            Button(title(action), role: .destructive) {
+                model.perform(action, ids: confirmIDs)
             }
+        } message: { action in
+            Text(names(confirmIDs) + (action == .rm ? "\nRemoved containers and their unsaved data cannot be restored." : ""))
         }
         .onAppear { model.start() }
         .onDisappear { model.stop() }
@@ -79,8 +83,8 @@ struct DockerView: View {
                     Button("Restart") { model.perform(.restart, ids: list) }
                     Button("Start") { model.perform(.start, ids: list) }
                     Divider()
-                    Button("Kill") { model.perform(.kill, ids: list) }
-                    Button("Remove (force)") { model.perform(.rm, ids: list) }
+                    Button("Kill…") { ask(.kill, list) }
+                    Button("Remove (force)…") { ask(.rm, list) }
                     Divider()
                     let projects = Set(list.compactMap { id in model.containers.first { $0.id == id }?.project }.filter { !$0.isEmpty })
                     ForEach(Array(projects), id: \.self) { project in
@@ -93,6 +97,24 @@ struct DockerView: View {
         }
     }
 
+    private func ask(_ action: DockerClient.Action, _ ids: [String]) {
+        confirmIDs = ids
+        confirmAction = action
+    }
+
+    private func title(_ action: DockerClient.Action?) -> String {
+        switch action {
+        case .rm: "Remove"
+        case .some(let a): a.rawValue.capitalized
+        case nil: ""
+        }
+    }
+
+    private func names(_ ids: [String]) -> String {
+        let list = ids.prefix(8).compactMap { id in model.containers.first { $0.id == id }?.name }
+        return list.joined(separator: ", ") + (ids.count > 8 ? " …" : "")
+    }
+
     private var footer: some View {
         HStack {
             Text(model.status ?? "\(model.containers.filter(\.isRunning).count) running · \(model.selection.count) selected")
@@ -101,11 +123,11 @@ struct DockerView: View {
             Spacer()
             Button("Stop All Running") {
                 model.selection = Set(model.containers.filter(\.isRunning).map(\.id))
-                confirmAction = .stop
+                ask(.stop, Array(model.selection))
             }
             .disabled(!model.containers.contains(where: \.isRunning))
-            Button("Stop") { confirmAction = .stop }.disabled(model.selection.isEmpty)
-            Button("Kill", role: .destructive) { confirmAction = .kill }
+            Button("Stop") { ask(.stop, Array(model.selection)) }.disabled(model.selection.isEmpty)
+            Button("Kill", role: .destructive) { ask(.kill, Array(model.selection)) }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .disabled(model.selection.isEmpty)

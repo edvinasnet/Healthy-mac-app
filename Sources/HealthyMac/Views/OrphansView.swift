@@ -69,6 +69,7 @@ struct OrphansView: View {
                 .monospacedDigit()
             Spacer()
             Toggle("Move to Trash", isOn: $useTrash)
+                .help("Off = delete permanently. Admin-owned files are always deleted permanently.")
             Button("Remove Selected", role: .destructive) { confirming = true }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
@@ -77,6 +78,12 @@ struct OrphansView: View {
                     Button(useTrash ? "Move to Trash" : "Delete Permanently", role: .destructive) {
                         model.removeCheckedOrphans(useTrash: useTrash)
                     }
+                } message: {
+                    Text(useTrash
+                        ? (model.orphanCheckedAdminCount > 0
+                            ? "\(model.orphanCheckedAdminCount) admin-owned item(s) will be deleted permanently, not moved to Trash."
+                            : Remover.trashCaveat)
+                        : "This cannot be undone.")
                 }
         }
         .padding(10)

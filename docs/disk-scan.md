@@ -91,8 +91,9 @@ matched again (no `node_modules` inside `node_modules`).
 - Each row shows the project folder, the kind, the **last-modified age** (orange after 30
   days) and the size. Hover for the restore hint ("Restore with npm install"…).
 - Filter by kind, sort by size or oldest first.
-- **Select unused > 30 days** ticks folders whose own modification date is older than 30 days,
-  usually projects you haven't touched.
+- **Select unused > 30 days** ticks folders in which no file changed for 30 days, usually
+  projects you haven't touched. The age is the newest file anywhere inside the folder. Xcode
+  archives, AI models and the Maven repository are never ticked by this button.
 - Nothing is ticked automatically.
 
 ## Large files

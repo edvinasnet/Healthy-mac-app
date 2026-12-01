@@ -111,10 +111,10 @@ struct ProcessesView: View {
         .contextMenu(forSelectionType: Int32.self) { ids in
             if !ids.isEmpty {
                 let pids = Array(ids)
-                Button("Terminate") { pending = KillRequest(pids: pids, force: false, tree: false) }
-                Button("Terminate with Children") { pending = KillRequest(pids: pids, force: false, tree: true) }
-                Button("Force Kill") { pending = KillRequest(pids: pids, force: true, tree: false) }
-                Button("Force Kill with Children") { pending = KillRequest(pids: pids, force: true, tree: true) }
+                Button("Terminate") { pending = model.killRequest(pids, force: false, tree: false) }
+                Button("Terminate with Children") { pending = model.killRequest(pids, force: false, tree: true) }
+                Button("Force Kill") { pending = model.killRequest(pids, force: true, tree: false) }
+                Button("Force Kill with Children") { pending = model.killRequest(pids, force: true, tree: true) }
                 Divider()
                 Button("Copy Command") { copy(pids.compactMap { pid in model.processes.first { $0.pid == pid }?.command }) }
                 if pids.count == 1, let p = model.processes.first(where: { $0.pid == pids[0] }) {
@@ -140,12 +140,12 @@ struct ProcessesView: View {
                 .lineLimit(1)
             Spacer()
             let pids = Array(model.selection)
-            Button("Terminate") { pending = KillRequest(pids: pids, force: false, tree: false) }
+            Button("Terminate") { pending = model.killRequest(pids, force: false, tree: false) }
                 .disabled(pids.isEmpty)
-            Button("Kill Tree") { pending = KillRequest(pids: pids, force: false, tree: true) }
+            Button("Kill Tree") { pending = model.killRequest(pids, force: false, tree: true) }
                 .disabled(pids.isEmpty)
                 .help("Terminate selected processes and everything they spawned")
-            Button("Force Kill", role: .destructive) { pending = KillRequest(pids: pids, force: true, tree: true) }
+            Button("Force Kill", role: .destructive) { pending = model.killRequest(pids, force: true, tree: true) }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .disabled(pids.isEmpty)

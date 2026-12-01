@@ -21,6 +21,10 @@ final class UninstallerModel {
     var search = ""
     var sortMode: SortMode = .name
     var selectedAppID: String?
+    /// A full scan of the applications folders has finished at least once.
+    private var appsLoaded = false
+    /// Apps added by drag and drop from outside the applications folders.
+    private var droppedIDs: Set<String> = []
 
     // Leftovers for selected app
     var leftovers: [Leftover] = []
@@ -65,8 +69,14 @@ final class UninstallerModel {
         isScanning = true
         Task {
             let found = await Task.detached { AppScanner.scan() }.value
-            apps = found
+            // Keep apps dropped in from other places (they are outside the scanned folders).
+            let known = Set(found.map(\.id))
+            let dropped = apps.filter { droppedIDs.contains($0.id) && !known.contains($0.id) && Remover.exists($0.url) }
+            droppedIDs = Set(dropped.map(\.id))
+            apps = found + dropped
+            appsLoaded = true
             isScanning = false
+            if selectedAppID != nil, selectedApp == nil { select(nil) }
             computeAppSizes()
         }
     }
@@ -89,6 +99,7 @@ final class UninstallerModel {
                 var copy = app
                 copy.size = FileSize.of(url)
                 apps.append(copy)
+                droppedIDs.insert(copy.id)
             }
             lastID = app.id
         }
@@ -104,7 +115,10 @@ final class UninstallerModel {
         isFinding = true
         Task {
             let others = apps
-            let found = await Task.detached { LeftoverFinder.find(for: app, otherApps: others) }.value
+            let complete = appsLoaded && !isScanning
+            let found = await Task.detached {
+                LeftoverFinder.find(for: app, otherApps: others, appListComplete: complete)
+            }.value
             guard selectedAppID == app.id else { return }
             let bundle = Leftover(
                 url: app.url, kind: "Application", confidence: .exact,
@@ -154,7 +168,10 @@ final class UninstallerModel {
         guard !isScanningOrphans else { return }
         isScanningOrphans = true
         Task {
-            if apps.isEmpty { apps = await Task.detached { AppScanner.scan() }.value }
+            if apps.isEmpty {
+                apps = await Task.detached { AppScanner.scan() }.value
+                appsLoaded = true
+            }
             let installed = apps
             var groups = await Task.detached { OrphanFinder.find(installed: installed) }.value
             orphans = groups
@@ -172,6 +189,12 @@ final class UninstallerModel {
         }
     }
 
+    /// Ticked items that the admin prompt will delete for good even with "Move to Trash" on.
+    var checkedAdminCount: Int { leftovers.filter { checked.contains($0.id) && $0.needsAdmin }.count }
+    var orphanCheckedAdminCount: Int {
+        orphans.flatMap(\.items).filter { orphanChecked.contains($0.id) && $0.needsAdmin }.count
+    }
+
     var orphanCheckedSize: Int64 {
         orphans.flatMap(\.items).filter { orphanChecked.contains($0.id) }.reduce(0) { $0 + ($1.size ?? 0) }
     }
@@ -184,7 +207,7 @@ final class UninstallerModel {
             let result = await Remover.remove(urls, useTrash: useTrash)
             isRemoving = false
             alert = AlertMessage(title: result.failed.isEmpty ? "Done" : "Finished with issues", message: result.summary)
-            let gone = Set(result.removed)
+            let gone = Set(result.gone)
             for i in orphans.indices { orphans[i].items.removeAll { gone.contains($0.url.path) } }
             orphans.removeAll { $0.items.isEmpty }
             orphanChecked.subtract(gone)

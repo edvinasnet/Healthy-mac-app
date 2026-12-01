@@ -8,6 +8,7 @@ final class DirNode: Identifiable {
     weak var parent: DirNode?
     let isFile: Bool
     var size: Int64 = 0
+    /// Folders: own modification date. Generated folders: newest date of anything inside.
     var modified: Date?
     var children: [DirNode] = []
     var hiddenCount = 0
@@ -92,6 +93,12 @@ enum DiskScanner {
             return p.isEmpty ? "/" : p
         }
 
+        func touch(_ node: DirNode?, _ seconds: Int) {
+            guard let node else { return }
+            let date = Date(timeIntervalSince1970: TimeInterval(seconds))
+            if node.modified.map({ date > $0 }) ?? true { node.modified = date }
+        }
+
         func close(_ node: DirNode) {
             var kept: [DirNode] = []
             for child in node.children {
@@ -137,7 +144,10 @@ enum DiskScanner {
 
             switch info {
             case FTS_D:
-                if let cl = collapseLevel, level > cl { continue }
+                if let cl = collapseLevel, level > cl {
+                    if let st = ent.pointee.fts_statp { touch(stack.last, st.pointee.st_mtimespec.tv_sec) }
+                    continue
+                }
                 let raw = String(cString: ent.pointee.fts_path)
                 let path = display(raw)
                 let name = stack.isEmpty ? (alias.isEmpty ? "/" : alias) : (raw as NSString).lastPathComponent
@@ -171,7 +181,12 @@ enum DiskScanner {
                 bytes += size
                 guard let top = stack.last else { continue }
                 top.size += size
-                if collapseLevel != nil { continue }
+                if collapseLevel != nil {
+                    // A folder's own date only changes when its direct entries do; "last used"
+                    // for a generated folder is the newest file anywhere inside it.
+                    if info == FTS_F { touch(top, st.pointee.st_mtimespec.tv_sec) }
+                    continue
+                }
                 if size >= keepFileMin {
                     let raw = String(cString: ent.pointee.fts_path)
                     let file = DirNode(name: (raw as NSString).lastPathComponent, parent: top, isFile: true)

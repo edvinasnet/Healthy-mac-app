@@ -5,7 +5,7 @@ user ticked. A separate scan finds data whose app is already gone.
 
 ## 1. Finding apps — `AppScanner`
 
-- Scans `/Applications` and `~/Applications`, going up to two folders deep (so
+- Scans `/Applications` and `~/Applications`, going up to three folders deep (so
   `/Applications/Utilities/*.app` and vendor folders such as `/Applications/Adobe X/*.app` are
   included).
 - For each `.app` it reads `Info.plist` through `Bundle(url:)`: bundle identifier, display
@@ -52,7 +52,20 @@ Each entry name is lowercased and has known suffixes removed (`.plist`, `.savedS
 ticked by default. If no other installed app shares the vendor prefix, a vendor match is
 upgraded to **Name match** (example: Docker's `com.docker.socket` helper when Docker is the only
 `com.docker.*` app). Very generic prefixes (`com.github.`, `io.github.`, `com.electron.`,
-`com.apple.`, …) are never used as vendors.
+`com.apple.`, …) are never used as vendors. The upgrade only happens once the full app list is
+loaded.
+
+Everything in an app's `Info.plist` is chosen by its author, so matches are limited:
+
+- The `id.`, `id-`, `.id` forms need a bundle id of three or more parts. A short id (`com`,
+  `com.apple`) only matches entries named exactly like it.
+- A name gives a ticked **Name match** only when it also appears in the bundle's file name or
+  bundle id, no other installed app goes by it (its names, or the company and product parts of
+  its bundle id), and it is not a shared or system folder name (`Google`, `MobileSync`,
+  `AddressBook`, …). Otherwise the folder is listed as **Same vendor**, unticked.
+- When another installed app has the same bundle id, every leftover is listed unticked.
+- A launchd `Program` path is standardized first, and a helper counts only when it sits
+  directly in `/Library/PrivilegedHelperTools`.
 
 The Team ID comes from the app's code signature (`SecStaticCodeCreateWithPath` +
 `SecCodeCopySigningInformation`).
@@ -109,9 +122,11 @@ user pass (background thread), for each item:
    - launch agent plist  → `launchctl bootout gui/<uid> <plist>` first
    - deletable by user?  → move to Trash (default) or delete permanently
    - permission error / not deletable → put on the admin list
+   - any other error → reported as failed (never escalated)
    ▼
-admin pass (only if the list isn't empty) — ONE password prompt:
-   launchctl bootout system '<daemon.plist>' …; /bin/rm -rf '<p1>' '<p2>' …
+admin pass (only if the list isn't empty) — ONE password prompt, always a permanent delete:
+   launchctl bootout system '<daemon.plist>' …; one guarded /bin/rm -rf per item
+   (skipped when a parent folder is a symlink — see privileges-and-safety.md)
    ▼
 check each path again with lstat → removed / failed (with reason)
 ```

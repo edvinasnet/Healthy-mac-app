@@ -5,6 +5,8 @@ import Foundation
 struct JunkRule {
     let kind: String
     let note: String
+    /// Costly or impossible to get back (app archives, AI models): never bulk-selected.
+    var precious = false
 }
 
 enum JunkRules {
@@ -74,7 +76,7 @@ enum JunkRules {
             (".cache/uv", "uv cache", "Re-downloaded on demand"),
             ("Library/Caches/Homebrew", "Homebrew cache", "Old downloads (brew cleanup does the same)"),
             (".gradle/caches", "Gradle cache", "Re-downloaded on demand"),
-            (".m2/repository", "Maven repository", "Re-downloaded on demand"),
+            (".m2/repository", "Maven repository", "Re-downloaded on demand — locally installed artifacts are lost"),
             (".cargo/registry", "Cargo registry", "Re-downloaded on demand"),
             ("go/pkg/mod", "Go module cache", "Re-downloaded on demand"),
             ("Library/Caches/go-build", "Go build cache", "Recreated automatically"),
@@ -90,8 +92,13 @@ enum JunkRules {
             (".ollama/models", "Ollama models", "AI models — re-pull with ollama pull"),
             ("Library/Caches/JetBrains", "JetBrains caches", "IDE indexes, rebuilt automatically"),
         ]
+        let precious: Set<String> = [
+            "Library/Developer/Xcode/Archives", ".cache/huggingface", ".ollama/models", ".m2/repository",
+        ]
         var map: [String: JunkRule] = [:]
-        for (rel, kind, note) in rules { map[home + "/" + rel] = JunkRule(kind: kind, note: note) }
+        for (rel, kind, note) in rules {
+            map[home + "/" + rel] = JunkRule(kind: kind, note: note, precious: precious.contains(rel))
+        }
         return map
     }()
 

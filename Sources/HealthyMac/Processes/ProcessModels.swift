@@ -28,6 +28,8 @@ enum ProcFilter: String, CaseIterable, Identifiable {
 struct KillRequest: Identifiable {
     let id = UUID()
     let pids: [Int32]
+    /// Start time of each pid when the user asked, so a recycled pid is not killed instead.
+    let startTimes: [Int32: Int]
     let force: Bool
     let tree: Bool
 
@@ -93,31 +95,54 @@ final class ProcessModel {
         isRefreshing = false
     }
 
+    /// Builds a request for the processes as listed right now.
+    func killRequest(_ pids: [Int32], force: Bool, tree: Bool) -> KillRequest {
+        var starts: [Int32: Int] = [:]
+        for p in processes where pids.contains(p.pid) { starts[p.pid] = p.startTime }
+        return KillRequest(pids: pids, startTimes: starts, force: force, tree: tree)
+    }
+
     func perform(_ request: KillRequest) {
         let snapshot = processes
         Task {
-            var targets = request.tree ? ProcessKiller.withDescendants(request.pids, in: snapshot) : request.pids
-            targets = targets.filter { ProcessKiller.isKillable($0, in: snapshot) }
+            let byPID = Dictionary(snapshot.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+            // Only processes that are still the ones the user picked.
+            let roots = request.pids.filter { pid in
+                guard let p = byPID[pid], let asked = request.startTimes[pid] else { return false }
+                return p.startTime == asked
+            }
+            var targets = request.tree ? ProcessKiller.withDescendants(roots, in: snapshot) : roots
+            // Checked against the kernel right before the signal: the list can be seconds old.
+            targets = targets.filter { pid in
+                guard ProcessKiller.isKillable(pid, in: snapshot), let p = byPID[pid] else { return false }
+                return ProcessKiller.isSame(p)
+            }
             guard !targets.isEmpty else {
-                status = "Nothing to kill (protected system process?)"
+                status = "Nothing to kill (already ended, or a protected system process)"
                 return
             }
             let sig = request.force ? SIGKILL : SIGTERM
             let denied = ProcessKiller.send(sig, to: targets)
+            var adminFailure: String?
             if !denied.isEmpty {
                 do {
                     let flag = request.force ? "-KILL" : "-TERM"
                     try Shell.runAsAdmin("/bin/kill \(flag) " + denied.map(String.init).joined(separator: " "))
                 } catch {
-                    status = "Admin kill failed: \(error.localizedDescription)"
+                    adminFailure = error.localizedDescription
                 }
             }
-            status = "Sent \(request.force ? "SIGKILL" : "SIGTERM") to \(targets.count) process(es)…"
+            status = adminFailure.map { "Admin kill failed: \($0)" }
+                ?? "Sent \(request.force ? "SIGKILL" : "SIGTERM") to \(targets.count) process(es)…"
             try? await Task.sleep(for: .seconds(request.force ? 0.5 : 3))
-            let survivors = targets.filter(ProcessKiller.isAlive)
-            status = survivors.isEmpty
-                ? "Stopped \(targets.count) process(es)."
-                : "\(survivors.count) process(es) still running — use Force Kill."
+            let survivors = targets.filter { pid in byPID[pid].map(ProcessKiller.isSame) ?? false }
+            if survivors.isEmpty {
+                status = "Stopped \(targets.count) process(es)."
+            } else if let adminFailure {
+                status = "\(survivors.count) process(es) still running — admin kill failed: \(adminFailure)"
+            } else {
+                status = "\(survivors.count) process(es) still running — use Force Kill."
+            }
             await refresh()
         }
     }

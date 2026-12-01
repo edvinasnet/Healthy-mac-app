@@ -57,7 +57,8 @@ replaces a working install.
        MacOS/HealthyMac      ← the release binary
        Resources/AppIcon.icns  (only if Resources/AppIcon.icns exists)
    ```
-3. Code-signs the bundle with `codesign`. By default this is **ad-hoc** signing (`-`), which is
+3. Code-signs the bundle with `codesign` and the hardened runtime
+   (`Resources/HealthyMac.entitlements`). By default this is **ad-hoc** signing (`-`), which is
    enough to run locally but is not notarized.
 4. Prints the bundle path and the install command.
 

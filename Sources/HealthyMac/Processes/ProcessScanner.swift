@@ -45,6 +45,9 @@ struct ProcInfo: Identifiable, Hashable {
     let command: String
     let name: String
     let executablePath: String?
+    /// Kernel start time (seconds since 1970). Together with the pid it identifies one
+    /// process: a recycled pid has a different start time. 0 when unknown.
+    var startTime: Int = 0
     var category: ProcCategory = .other
     var ports: [Int] = []
     var cwd: String?
@@ -101,7 +104,7 @@ enum ProcessScanner {
                 pid: pid, ppid: ppid, user: String(parts[2]),
                 cpu: Double(parts[3]) ?? 0, rssKB: Int64(parts[4]) ?? 0,
                 uptime: parseElapsed(String(parts[5])), command: command, name: name,
-                executablePath: execPath))
+                executablePath: execPath, startTime: startTime(pid) ?? 0))
         }
 
         let ports = listeningPorts()
@@ -145,6 +148,17 @@ enum ProcessScanner {
         var secs = 0
         for c in comps { secs = secs * 60 + c }
         return days * 86400 + secs
+    }
+
+    /// Start time of a live process; works for every user's processes. Nil when it is gone.
+    static func startTime(_ pid: Int32) -> Int? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else {
+            return nil
+        }
+        return Int(info.kp_proc.p_starttime.tv_sec)
     }
 
     private static func executablePath(_ pid: Int32) -> String? {
@@ -192,10 +206,16 @@ enum ProcessKiller {
         "coreservicesd", "Finder", "Dock", "SystemUIServer", "configd", "notifyd", "syslogd", "mds",
     ]
 
+    /// A pid that is not in the list is never killable: its name could not be checked.
     static func isKillable(_ pid: Int32, in procs: [ProcInfo]) -> Bool {
-        guard pid > 1, pid != getpid() else { return false }
-        if let p = procs.first(where: { $0.pid == pid }), critical.contains(p.name) { return false }
-        return true
+        guard pid > 1, pid != getpid(), let p = procs.first(where: { $0.pid == pid }) else { return false }
+        return !critical.contains(p.name)
+    }
+
+    /// True while `pid` is still the process that was listed (not ended, pid not reused).
+    static func isSame(_ p: ProcInfo) -> Bool {
+        guard p.startTime != 0, let now = ProcessScanner.startTime(p.pid) else { return false }
+        return now == p.startTime
     }
 
     /// Returns pids plus all descendants, children ordered before parents.

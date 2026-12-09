@@ -24,7 +24,7 @@ struct OrphansView: View {
     @ViewBuilder
     private var content: some View {
         if model.isScanningOrphans {
-            ProgressView("Scanning ~/Library for data of uninstalled apps…").frame(maxHeight: .infinity)
+            ProgressView("Scanning app data and startup files…").frame(maxHeight: .infinity)
         } else if model.orphans.isEmpty {
             ContentUnavailableView("No leftovers found", systemImage: "checkmark.seal",
                                    description: Text("Nothing obviously belongs to an app that is no longer installed."))

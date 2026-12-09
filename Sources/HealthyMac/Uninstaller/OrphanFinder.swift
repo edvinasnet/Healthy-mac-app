@@ -11,7 +11,7 @@ struct OrphanGroup: Identifiable, Hashable {
 enum OrphanFinder {
     private static let kinds: Set<String> = [
         "Application Support", "Caches", "Preferences", "Containers", "Group Containers",
-        "Saved State", "HTTP Storage", "WebKit", "Cookies", "Logs", "Scripts",
+        "Saved State", "HTTP Storage", "WebKit", "Cookies", "Logs", "Scripts", "Configuration",
     ]
     private static let ignoredPrefixes = [
         "com.apple.", "apple.", "group.com.apple.", "systemgroup.", "com.crashlytics",
@@ -24,7 +24,8 @@ enum OrphanFinder {
     private static let uuidSuffix = try! NSRegularExpression(
         pattern: #"\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#, options: [.caseInsensitive])
 
-    static func find(installed: [InstalledApp]) -> [OrphanGroup] {
+    static func find(installed: [InstalledApp], roots: [SearchRoot] = LeftoverFinder.searchRoots,
+                     applicationExists: (String) -> Bool = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }) -> [OrphanGroup] {
         let installedIDs = Set(installed.map { $0.bundleID.lowercased() }.filter { !$0.isEmpty })
         let fm = FileManager.default
         var groups: [String: OrphanGroup] = [:]
@@ -57,7 +58,7 @@ enum OrphanFinder {
                 if let cached = lsCache[candidate] {
                     if cached { return true }
                 } else {
-                    let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: candidate) != nil
+                    let found = applicationExists(candidate)
                     lsCache[candidate] = found
                     if found { return true }
                 }
@@ -74,10 +75,35 @@ enum OrphanFinder {
         }
 
         // 1. Bundle-id-named folders whose app is gone.
-        for root in LeftoverFinder.searchRoots where !root.system && kinds.contains(root.kind) {
-            guard let entries = try? fm.contentsOfDirectory(atPath: root.url.path) else { continue }
-            for entry in entries {
+        let installedNames = Set(installed.flatMap { app in
+            [app.name, app.bundleName, app.executableName, app.bundleID.split(separator: ".").last.map(String.init)]
+                .compactMap { $0 }.map(LeftoverFinder.normalize)
+        })
+        // Plain names cannot generally be attributed to apps: many are command-line tools.
+        for root in roots where !root.system && kinds.contains(root.kind) {
+            for candidate in LeftoverFinder.entries(in: root, vendorNames: LeftoverFinder.knownVendorNames) {
+                let url = candidate.url
+                let entry = url.lastPathComponent
+                if candidate.nested {
+                    let vendor = LeftoverFinder.normalize(url.deletingLastPathComponent().lastPathComponent)
+                    // Without the removed app's identity we cannot establish whether a child
+                    // is shared. Keep the entire vendor's data while any of its apps remains.
+                    if installedCompanies.contains(vendor) { continue }
+                    if !matches(reverseDNS, LeftoverFinder.strip(entry).lowercased()) {
+                        let name = LeftoverFinder.normalize(entry)
+                        let sharedNames: Set<String> = ["shared", "common", "updater", "updates", "installer"]
+                        guard !installedNames.contains(name), !sharedNames.contains(name),
+                              !entry.hasPrefix("."),
+                              let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                              values.isDirectory == true, values.isSymbolicLink != true else { continue }
+                        add(url, ident: url.deletingLastPathComponent().lastPathComponent + "/" + entry,
+                            kind: root.kind, reason: "Vendor product data; no installed app from this developer. Review before removing.",
+                            confidence: .vendor)
+                        continue
+                    }
+                }
                 var ident = LeftoverFinder.strip(entry).lowercased()
+                if root.kind == "Configuration", let alias = LeftoverFinder.configurationAppIDs[ident] { ident = alias }
                 ident = replace(uuidSuffix, in: ident)
                 if root.kind == "Group Containers" || root.kind == "Scripts" {
                     // Forms: TEAMID.id, group.id, group.TEAMID.id, TEAMID.group.id
@@ -96,23 +122,33 @@ enum OrphanFinder {
                       !isInstalled(ident),
                       !fromInstalledDeveloper(ident)
                 else { continue }
-                add(root.url.appendingPathComponent(entry), ident: ident, kind: root.kind,
+                add(url, ident: ident, kind: root.kind,
                     reason: "No installed app with this bundle identifier", confidence: .likely)
             }
         }
 
-        // 2. Launch agents/daemons whose program no longer exists.
-        for root in LeftoverFinder.searchRoots where root.kind.hasPrefix("Launch") {
+        // 2. Empty stubs and jobs whose program no longer exists. Malformed files and
+        // nonempty jobs without Program are not assumed unused (e.g. service definitions).
+        for root in roots where root.kind.hasPrefix("Launch") {
             guard let entries = try? fm.contentsOfDirectory(atPath: root.url.path) else { continue }
             for entry in entries where entry.hasSuffix(".plist") {
                 let url = root.url.appendingPathComponent(entry)
-                guard let data = try? Data(contentsOf: url),
-                      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                      let program = (plist["Program"] as? String) ?? (plist["ProgramArguments"] as? [String])?.first,
-                      program.hasPrefix("/"), !fm.fileExists(atPath: program)
-                else { continue }
+                guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                      values.isRegularFile == true, values.isSymbolicLink != true,
+                      let data = try? Data(contentsOf: url) else { continue }
+                let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
                 let ident = LeftoverFinder.strip(entry).lowercased()
-                guard !ignoredPrefixes.contains(where: { ident.hasPrefix($0) }) else { continue }
+                if data.isEmpty || plist?.isEmpty == true {
+                    // Empty third-party updater stubs are harmless even if the vendor still
+                    // has apps installed. Never include Apple/system jobs.
+                    guard !["com.apple.", "apple.", "systemgroup."].contains(where: { ident.hasPrefix($0) }) else { continue }
+                    add(url, ident: ident, kind: root.kind, reason: "Empty startup file (no launch job)", confidence: .likely)
+                    continue
+                }
+                guard let plist,
+                      let program = (plist["Program"] as? String) ?? (plist["ProgramArguments"] as? [String])?.first,
+                      program.hasPrefix("/"), !fm.fileExists(atPath: program),
+                      !ignoredPrefixes.contains(where: { ident.hasPrefix($0) }) else { continue }
                 add(url, ident: ident, kind: root.kind,
                     reason: "Launch job points to missing program \(program.abbreviatingHome)", confidence: .exact)
             }

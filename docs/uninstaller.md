@@ -21,8 +21,11 @@ user ticked. A separate scan finds data whose app is already gone.
 
 ### Where it looks
 
-Only the **top level** of each known location is listed. There is no recursive search of the
-disk, which keeps it fast (well under a second) and predictable.
+The top level of each known location is listed, including `~/.config`. In Application Support,
+Caches, Logs and Configuration, the scanner also checks **one level inside vendor folders**
+(NVIDIA, Microsoft, Google, Adobe, JetBrains, Mozilla, Fortinet and Garmin, plus the selected
+app's bundle-id vendor). Vendor folders themselves are never offered for removal. The scan
+does not follow vendor symlinks or recurse further.
 
 | User (`~/Library/…`) | System (`/Library/…` and others) |
 |---|---|
@@ -77,6 +80,10 @@ need root show a lock icon.
 
 - The app bundle itself is the first row.
 - Exact and Name match rows are ticked; Same vendor rows are not.
+- Corroborated names can omit a vendor prefix (`NVIDIA AI Workbench` → `AI Workbench`),
+  unless the shorter name is generic, reserved, or used by another installed app.
+- Nested vendor-only matches stay unticked, even when no other vendor app is installed.
+- `~/.config` supports bundle-id/name matches and the known `iterm2` alias for iTerm.
 - Unticking the app bundle turns **Uninstall** into **Remove Selected**, which resets the app
   (removes its data, keeps the app).
 
@@ -105,7 +112,19 @@ Two kinds of evidence:
        (`jetbrains.ps.253` while `com.jetbrains.PhpStorm` is installed).
    - Data of built-in macOS features that don't use `com.apple.` is ignored too: Shortcuts
      (`is.workflow.*`) and printing (`org.cups.*`).
-2. **Broken launch jobs.** Launch agents/daemons whose program path no longer exists.
+2. **Nested vendor product folders.** One level inside the known vendor folders above,
+   plain-named product directories are listed as **Same vendor**, for manual review only.
+   The entire branch is skipped while any app from that vendor is installed. Installed product
+   names and common shared directories (`Shared`, `Common`, updater/installer directories)
+   are excluded. This is a conservative candidate scan, not proof of ownership.
+3. **Configuration leftovers.** `~/.config` uses the same bundle-id and installed-developer
+   protections. The known `iterm2` alias is also checked; arbitrary CLI folders such as `gh`
+   are not inferred to be leftovers.
+4. **Broken or empty launch jobs.** Launch agents/daemons whose program path no longer exists,
+   plus zero-byte files and valid empty plist dictionaries. Empty third-party updater stubs
+   are included even when their vendor is installed (including Google Keystone). Apple/system
+   jobs, symlinks, malformed nonempty plists and nonempty definitions without a program are
+   not classified as empty.
 
 Results are grouped by identifier and **nothing is ticked**. Command-line tools also write
 reverse-DNS folders, so the user decides.

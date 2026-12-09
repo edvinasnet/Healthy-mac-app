@@ -40,6 +40,7 @@ enum LeftoverFinder {
         var roots: [SearchRoot] = []
         let user: [(String, String)] = [
             ("Library/Application Support", "Application Support"),
+            (".config", "Configuration"),
             ("Library/Caches", "Caches"),
             ("Library/Preferences", "Preferences"),
             ("Library/Preferences/ByHost", "Preferences"),
@@ -95,6 +96,35 @@ enum LeftoverFinder {
         }
         return roots
     }()
+
+    // Only descend one level inside recognizable vendor containers. Never offer the
+    // container itself: it can hold several products and shared sign-in/settings.
+    static let knownVendorNames: Set<String> = [
+        "nvidia", "microsoft", "google", "adobe", "jetbrains", "mozilla", "fortinet", "garmin",
+    ]
+    static let configurationAppIDs = ["iterm2": "com.googlecode.iterm2"]
+    private static let nestedKinds: Set<String> = ["Application Support", "Caches", "Logs", "Configuration"]
+
+    static func entries(in root: SearchRoot, vendorNames: Set<String>) -> [(url: URL, nested: Bool)] {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: root.url, includingPropertiesForKeys: nil)
+        else { return [] }
+        var result: [(url: URL, nested: Bool)] = []
+        for url in entries where ![".DS_Store", ".localized"].contains(url.lastPathComponent) {
+            if nestedKinds.contains(root.kind), vendorNames.contains(normalize(url.lastPathComponent)) {
+                // Do not follow a vendor symlink, including a symlink in the root path.
+                guard SafetyGuard.canonical(root.url.resolvingSymlinksInPath().path) == SafetyGuard.canonical(root.url.standardizedFileURL.path),
+                      let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                      values.isDirectory == true, values.isSymbolicLink != true,
+                      let children = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+                else { continue }
+                result += children.filter { !$0.lastPathComponent.hasPrefix(".") }.map { ($0, true) }
+            } else {
+                result.append((url, false))
+            }
+        }
+        return result
+    }
 
     private static func confstrString(_ name: Int32) -> String? {
         let len = confstr(name, nil, 0)
@@ -198,6 +228,15 @@ enum LeftoverFinder {
                 weak.insert(n)
             }
         }
+        if let vendor = vendorPrefix(of: bid)?.split(separator: ".").last.map(String.init) {
+            for name in Array(names) where name.hasPrefix(vendor) {
+                let product = String(name.dropFirst(vendor.count))
+                if product.count >= 3, !foreign.contains(product), !reservedNames.contains(product),
+                   !genericExecutables.contains(product) {
+                    names.insert(product)
+                }
+            }
+        }
         if let exec = app.executableName?.lowercased(), !genericExecutables.contains(exec) {
             crash.append(exec)
         }
@@ -213,6 +252,7 @@ enum LeftoverFinder {
     static func match(_ entry: String, root: SearchRoot, ctx: Context) -> Confidence? {
         let base = strip(entry).lowercased()
         let bid = ctx.bundleID
+        if root.kind == "Configuration", !bid.isEmpty, configurationAppIDs[base] == bid { return .exact }
         if !bid.isEmpty {
             if base == bid { return .exact }
             // Short ids ("com", "com.apple") are prefixes of other developers' data.
@@ -266,7 +306,8 @@ enum LeftoverFinder {
     ///     when no other installed app shares the vendor prefix.
     ///   - appListComplete: false while the app list is missing or still loading. Without the
     ///     full list nobody can tell whether vendor data is shared, so nothing is upgraded.
-    static func find(for app: InstalledApp, otherApps: [InstalledApp] = [], appListComplete: Bool = false) -> [Leftover] {
+    static func find(for app: InstalledApp, otherApps: [InstalledApp] = [], appListComplete: Bool = false,
+                     roots: [SearchRoot] = searchRoots) -> [Leftover] {
         let ctx = context(for: app, otherApps: otherApps)
         let vendorShared = !appListComplete || ctx.vendorPrefix.map { vp in
             otherApps.contains { $0.id != app.id && $0.bundleID.lowercased().hasPrefix(vp) }
@@ -289,10 +330,15 @@ enum LeftoverFinder {
                 needsAdmin: !fm.isDeletableFile(atPath: path))
         }
 
-        for root in searchRoots {
-            guard let entries = try? fm.contentsOfDirectory(atPath: root.url.path) else { continue }
-            for entry in entries where entry != ".DS_Store" && entry != ".localized" {
-                let url = root.url.appendingPathComponent(entry)
+        let company = ctx.vendorPrefix?.split(separator: ".").last.map { normalize(String($0)) }
+        var vendorNames = knownVendorNames
+        if let company { vendorNames.insert(company) }
+        for root in roots {
+            for candidate in entries(in: root, vendorNames: vendorNames) {
+                let url = candidate.url
+                // A product name under another company's folder is not ownership evidence.
+                if candidate.nested, normalize(url.deletingLastPathComponent().lastPathComponent) != company { continue }
+                let entry = url.lastPathComponent
                 var confidence = match(entry, root: root, ctx: ctx)
                 if root.kind.hasPrefix("Launch") {
                     if let c = launchdMatch(url, ctx: ctx, helpers: &helpers) {
@@ -300,7 +346,7 @@ enum LeftoverFinder {
                     }
                 }
                 if var confidence {
-                    if confidence == .vendor, !vendorShared, let vp = ctx.vendorPrefix, entry.lowercased().hasPrefix(vp) {
+                    if confidence == .vendor, !candidate.nested, !vendorShared, let vp = ctx.vendorPrefix, entry.lowercased().hasPrefix(vp) {
                         confidence = .likely
                     }
                     add(url, kind: root.kind, confidence: confidence)

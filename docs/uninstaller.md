@@ -67,6 +67,8 @@ Everything in an app's `Info.plist` is chosen by its author, so matches are limi
   its bundle id), and it is not a shared or system folder name (`Google`, `MobileSync`,
   `AddressBook`, …). Otherwise the folder is listed as **Same vendor**, unticked.
 - When another installed app has the same bundle id, every leftover is listed unticked.
+- In `~/.config` a matching name is never enough for a tick: those folders hold hand-written
+  settings of command-line tools. Only a bundle id match (or a known alias) ticks one.
 - A launchd `Program` path is standardized first, and a helper counts only when it sits
   directly in `/Library/PrivilegedHelperTools`.
 

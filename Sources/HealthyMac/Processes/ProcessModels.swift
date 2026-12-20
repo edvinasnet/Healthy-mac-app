@@ -74,7 +74,7 @@ final class ProcessModel {
         guard loop == nil else { return }
         loop = Task {
             while !Task.isCancelled {
-                if autoRefresh { await refresh() }
+                if autoRefresh, AppVisibility.isVisible { await refresh() }
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -166,7 +166,7 @@ final class DockerModel {
         guard loop == nil else { return }
         loop = Task {
             while !Task.isCancelled {
-                await refresh()
+                if AppVisibility.isVisible || !loaded { await refresh() }
                 try? await Task.sleep(for: .seconds(5))
             }
         }

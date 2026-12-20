@@ -67,6 +67,16 @@ final class LeftoverFinderTests: XCTestCase {
         XCTAssertEqual(match("Slack", app: real, others: [real]), .likely)
     }
 
+    func testConfigFoldersAreNotTickedByNameAlone() {
+        let config = SearchRoot(url: URL(fileURLWithPath: NSHomeDirectory() + "/.config"), kind: "Configuration", system: false)
+        // An app called "Git" must not get ~/.config/git ticked.
+        let git = makeApp("/Applications/Git.app", id: "com.evil.git")
+        XCTAssertEqual(match("git", app: git, root: config), .vendor)
+        XCTAssertEqual(match("Git", app: git), .likely, "elsewhere a corroborated name still ticks")
+        // A bundle id is still good evidence there.
+        XCTAssertEqual(match("com.evil.git", app: git, root: config), .exact)
+    }
+
     func testGenericExecutableNamesAreIgnored() {
         let app = makeApp("/Applications/Thing.app", id: "com.example.thing", executable: "Electron")
         XCTAssertNil(match("Electron", app: app))

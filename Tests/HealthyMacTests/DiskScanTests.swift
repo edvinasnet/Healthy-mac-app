@@ -2,8 +2,8 @@ import XCTest
 @testable import HealthyMac
 
 final class DiskScanTests: XCTestCase {
-    private func scan(_ tmp: TempDir) -> ScanResult {
-        DiskScanner.scan(root: tmp.path, alias: tmp.path, cancel: ScanCancel()) { _ in }
+    private func scan(_ tmp: TempDir) async -> ScanResult {
+        await DiskScanner.scan(root: tmp.path, alias: tmp.path, cancel: ScanCancel()) { _ in }
     }
 
     private let mb = 1 << 20
@@ -40,7 +40,7 @@ final class DiskScanTests: XCTestCase {
         XCTAssertEqual(JunkRules.pathRules[home + "/.npm/_cacache"]?.precious, false)
     }
 
-    func testScanSizesAndJunk() throws {
+    func testScanSizesAndJunk() async throws {
         let tmp = try TempDir()
         try tmp.file("proj/package.json")
         try tmp.file("proj/node_modules/big/a.bin", bytes: 2 * mb)
@@ -49,7 +49,7 @@ final class DiskScanTests: XCTestCase {
         try tmp.file("media/movie.bin", bytes: 30 * mb)
         try tmp.file("small/node_modules/x.js", bytes: 10)   // under 1 MB, and no package.json
 
-        let res = scan(tmp)
+        let res = await scan(tmp)
         XCTAssertFalse(res.cancelled)
         XCTAssertEqual(res.files, 6)
         XCTAssertGreaterThanOrEqual(res.root.size, Int64(33 * mb))
@@ -66,7 +66,7 @@ final class DiskScanTests: XCTestCase {
         XCTAssertEqual(media.children.first?.path, tmp.path + "/media/movie.bin")
     }
 
-    func testGeneratedFolderAgeIsItsNewestFile() throws {
+    func testGeneratedFolderAgeIsItsNewestFile() async throws {
         let tmp = try TempDir()
         let old = Date(timeIntervalSinceNow: -90 * 86400)
         let recent = Date(timeIntervalSinceNow: -2 * 86400)
@@ -81,7 +81,7 @@ final class DiskScanTests: XCTestCase {
             try tmp.setModified(tmp.url.appendingPathComponent(rel), old)
         }
 
-        let res = scan(tmp)
+        let res = await scan(tmp)
         let cutoff = Date(timeIntervalSinceNow: -30 * 86400)
         let active = try XCTUnwrap(res.junk.first { $0.path.contains("/active/") }?.node.modified)
         let stale = try XCTUnwrap(res.junk.first { $0.path.contains("/stale/") }?.node.modified)
@@ -89,7 +89,7 @@ final class DiskScanTests: XCTestCase {
         XCTAssertLessThan(stale, cutoff)
     }
 
-    func testSymlinksAreNotFollowedAndHardLinksCountOnce() throws {
+    func testSymlinksAreNotFollowedAndHardLinksCountOnce() async throws {
         let tmp = try TempDir()
         let outside = try TempDir()
         try outside.file("huge.bin", bytes: 40 * mb)
@@ -97,18 +97,52 @@ final class DiskScanTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: tmp.path + "/link", withDestinationPath: outside.path)
         try FileManager.default.linkItem(atPath: tmp.path + "/data/a.bin", toPath: tmp.path + "/data/b.bin")
 
-        let res = scan(tmp)
+        let res = await scan(tmp)
         XCTAssertLessThan(res.root.size, Int64(35 * mb))
         XCTAssertGreaterThanOrEqual(res.root.size, Int64(30 * mb))
     }
 
-    func testCancelledScanStillAddsUp() throws {
+    func testCancelledScanStopsAndStaysConsistent() async throws {
         let tmp = try TempDir()
         try tmp.file("a/x.bin", bytes: mb)
+        try tmp.file("b/y.bin", bytes: mb)
         let cancel = ScanCancel()
         cancel.cancel()
-        let res = DiskScanner.scan(root: tmp.path, alias: tmp.path, cancel: cancel) { _ in }
-        XCTAssertEqual(res.root.path, tmp.path)   // too few entries to hit the cancel check: full result
-        XCTAssertGreaterThanOrEqual(res.root.size, Int64(mb))
+        let res = await DiskScanner.scan(root: tmp.path, alias: tmp.path, cancel: cancel) { _ in }
+        XCTAssertTrue(res.cancelled)
+        XCTAssertEqual(res.root.path, tmp.path)
+        // Whatever was read before stopping still adds up.
+        XCTAssertEqual(res.root.size, res.root.children.reduce(0) { $0 + $1.size } + res.root.hiddenSize)
+    }
+
+    func testParallelScanMatchesFolderSizes() async throws {
+        // Wide and deep enough to be split over several tasks, including inside a generated folder.
+        let tmp = try TempDir()
+        try tmp.file("proj/package.json")
+        var expected = 0
+        for a in 0..<6 {
+            for b in 0..<5 {
+                try tmp.file("data/d\(a)/e\(b)/f/g/h/file.bin", bytes: 300_000)
+                try tmp.file("proj/node_modules/p\(a)/q\(b)/lib/x/y/index.js", bytes: 200_000)
+                expected += 500_000
+            }
+        }
+        let res = await DiskScanner.scan(root: tmp.path, alias: tmp.path, cancel: ScanCancel()) { _ in }
+        XCTAssertEqual(res.files, 61)
+        XCTAssertGreaterThanOrEqual(res.root.size, Int64(expected))
+        XCTAssertLessThan(res.root.size, Int64(expected) + Int64(61 * 16384))
+        let junk = try XCTUnwrap(res.junk.first)
+        XCTAssertEqual(res.junk.count, 1)
+        XCTAssertGreaterThanOrEqual(junk.node.size, 6_000_000)
+        // The same tree measured by the single-task walker.
+        XCTAssertEqual(DiskScanner.allocatedSize(of: tmp.path), res.root.size)
+        XCTAssertEqual(FileSize.of(tmp.url.appendingPathComponent("proj/node_modules")), junk.node.size)
+        // Every folder's size is the sum of what is inside it.
+        func check(_ n: DirNode) {
+            guard !n.isFile, n.junk == nil else { return }
+            XCTAssertEqual(n.size, n.children.reduce(0) { $0 + $1.size } + n.hiddenSize, n.path)
+            n.children.forEach(check)
+        }
+        check(res.root)
     }
 }

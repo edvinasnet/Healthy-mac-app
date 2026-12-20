@@ -102,6 +102,11 @@ enum JunkRules {
         return map
     }()
 
+    /// Every folder name some rule could match. The scanner checks this before doing any
+    /// path work, which skips the rules for almost every folder on disk.
+    static let candidateNames: Set<String> = Set(byName.keys)
+        .union(pathRules.keys.map { ($0 as NSString).lastPathComponent })
+
     /// `path` is the display path (firmlinked form, e.g. /Users/…).
     static func match(name: String, path: String) -> JunkRule? {
         if let rule = pathRules[path] { return rule }

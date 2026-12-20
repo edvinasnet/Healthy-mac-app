@@ -55,7 +55,7 @@ final class StatusModel {
         guard loop == nil else { return }
         loop = Task {
             while !Task.isCancelled {
-                await sample()
+                if AppVisibility.isVisible || !loaded { await sample() }
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
         }
@@ -68,7 +68,9 @@ final class StatusModel {
     }
 
     private func sample() async {
-        let snapshot = await Task.detached { SystemSampler.snapshot() }.value
+        // Asking for the volume's free space is slow (about 10 ms) and it changes slowly.
+        let withDisk = tick % 15 == 0
+        let snapshot = await Task.detached { SystemSampler.snapshot(includeDisk: withDisk) }.value
         apply(snapshot)
         // The process list costs a `ps` run; every third reading is plenty.
         if tick % 3 == 0 { groups = await Task.detached { ProcessGroups.scan() }.value }
@@ -95,7 +97,7 @@ final class StatusModel {
         memory = s.memory
         if let memory { push(memory.usedPercent, to: &memoryHistory) }
         battery = s.battery
-        disk = s.disk
+        if let d = s.disk { disk = d }
         thermal = s.thermal
         previous = s
         loaded = true

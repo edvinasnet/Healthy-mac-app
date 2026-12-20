@@ -107,7 +107,7 @@ enum ProcessScanner {
                 executablePath: execPath, startTime: startTime(pid) ?? 0))
         }
 
-        let ports = listeningPorts()
+        let ports = listeningPorts(procs.map(\.pid))
         for i in procs.indices {
             procs[i].ports = ports[procs[i].pid] ?? []
             procs[i].category = categorize(procs[i])
@@ -167,34 +167,56 @@ enum ProcessScanner {
         return len > 0 ? String(cString: buffer) : nil
     }
 
-    /// pid → listening TCP ports (only processes visible to the current user).
-    static func listeningPorts() -> [Int32: [Int]] {
-        let out = Shell.run("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"], timeout: 8)
-        var result: [Int32: Set<Int>] = [:]
-        var current: Int32?
-        for line in out.stdout.split(separator: "\n") {
-            if line.hasPrefix("p") {
-                current = Int32(line.dropFirst())
-            } else if line.hasPrefix("n"), let pid = current,
-                      let colon = line.lastIndex(of: ":"), let port = Int(line[line.index(after: colon)...]) {
-                result[pid, default: []].insert(port)
+    // <sys/proc_info.h>
+    private static let pidListFDs: Int32 = 1          // PROC_PIDLISTFDS
+    private static let fdTypeSocket: UInt32 = 2       // PROX_FDTYPE_SOCKET
+    private static let fdSocketInfo: Int32 = 3        // PROC_PIDFDSOCKETINFO
+    private static let socketKindTCP: Int32 = 2       // SOCKINFO_TCP
+    private static let tcpStateListen: Int32 = 1      // TSI_S_LISTEN
+    private static let pidVnodePathInfo: Int32 = 9    // PROC_PIDVNODEPATHINFO
+
+    /// pid → listening TCP ports, read straight from the kernel (what `lsof -iTCP -sTCP:LISTEN`
+    /// does, without starting it). Only the current user's processes can be inspected.
+    static func listeningPorts(_ pids: [Int32]) -> [Int32: [Int]] {
+        var result: [Int32: [Int]] = [:]
+        let fdStride = MemoryLayout<proc_fdinfo>.stride
+        let socketSize = Int32(MemoryLayout<socket_fdinfo>.stride)
+        var fds: [proc_fdinfo] = []
+        for pid in pids {
+            let needed = proc_pidinfo(pid, pidListFDs, 0, nil, 0)
+            guard needed > 0 else { continue }   // gone, or another user's process
+            // Room for descriptors opened between the two calls.
+            let capacity = Int(needed) / fdStride + 16
+            if fds.count < capacity { fds = [proc_fdinfo](repeating: proc_fdinfo(), count: capacity) }
+            let got = fds.withUnsafeMutableBytes { proc_pidinfo(pid, pidListFDs, 0, $0.baseAddress, Int32($0.count)) }
+            guard got > 0 else { continue }
+            var ports = Set<Int>()
+            for fd in fds.prefix(Int(got) / fdStride) where fd.proc_fdtype == fdTypeSocket {
+                var info = socket_fdinfo()
+                guard proc_pidfdinfo(pid, fd.proc_fd, fdSocketInfo, &info, socketSize) == socketSize,
+                      info.psi.soi_kind == socketKindTCP,
+                      info.psi.soi_proto.pri_tcp.tcpsi_state == tcpStateListen
+                else { continue }
+                // The port is stored in network byte order in the low 16 bits.
+                let port = Int(UInt16(truncatingIfNeeded: info.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport).bigEndian)
+                if port > 0 { ports.insert(port) }
             }
+            if !ports.isEmpty { result[pid] = ports.sorted() }
         }
-        return result.mapValues { $0.sorted() }
+        return result
     }
 
+    /// pid → current folder, from the kernel (current user's processes only).
     static func workingDirectories(_ pids: [Int32]) -> [Int32: String] {
-        guard !pids.isEmpty else { return [:] }
-        let list = pids.map(String.init).joined(separator: ",")
-        let out = Shell.run("/usr/sbin/lsof", ["-a", "-d", "cwd", "-p", list, "-Fpn"], timeout: 8)
         var result: [Int32: String] = [:]
-        var current: Int32?
-        for line in out.stdout.split(separator: "\n") {
-            if line.hasPrefix("p") {
-                current = Int32(line.dropFirst())
-            } else if line.hasPrefix("n"), let pid = current {
-                result[pid] = String(line.dropFirst())
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.stride)
+        for pid in pids {
+            var info = proc_vnodepathinfo()
+            guard proc_pidinfo(pid, pidVnodePathInfo, 0, &info, size) == size else { continue }
+            let path = withUnsafeBytes(of: &info.pvi_cdir.vip_path) {
+                String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
             }
+            if !path.isEmpty { result[pid] = path }
         }
         return result
     }

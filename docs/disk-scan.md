@@ -16,38 +16,47 @@ every Mac.
 
 ## One pass — `DiskScanner.scan`
 
-The walk uses BSD `fts` (`fts_open` / `fts_read`) with:
+Each folder is read with `getattrlistbulk` (`DiskScan/BulkDir.swift`): one system call
+returns the names, types, sizes, dates and link counts of hundreds of entries at once.
 
-- `FTS_PHYSICAL`: symlinks are never followed;
-- `FTS_XDEV`: stays on one volume (external drives, network mounts, Time Machine and
-  other APFS volumes are skipped);
-- `FTS_NOCHDIR`: doesn't change the process working directory.
+- Symlinks are never followed. Folders are opened with `O_NOFOLLOW`, so a folder swapped for
+  a link while the scan runs is not entered either.
+- The walk stays on one volume: mount points and anything with another device id are skipped
+  (external drives, network mounts, Time Machine and other APFS volumes).
+- **Parallel:** the subfolders of the top 4 levels each get their own task (a Swift task
+  group), and so do the top 4 levels inside every generated folder such as `node_modules`.
+  Deeper levels run inside the task that reached them. Reading file metadata is what takes
+  the time, and the disk serves several readers much faster than one. Each task counts into
+  its own totals and hands them over in batches, so tasks rarely wait for each other.
 
-Sizes are **allocated** sizes (`st_blocks × 512`), so sparse files (Docker's disk image) and
-iCloud files that aren't downloaded count only what they really use. Hard-linked files
-(`st_nlink > 1`) are counted once, tracked by inode.
+Sizes are **allocated** sizes, so sparse files (Docker's disk image) and iCloud files that
+aren't downloaded count only what they really use. Hard-linked files (link count above 1) are
+counted once, tracked by file id. Because folders are walked in parallel, *which* of two
+folders sharing a hard-linked file gets its size can differ between scans; totals don't.
 
 ### Bounded memory
 
 A full tree of millions of entries would take gigabytes, so the tree is pruned while walking:
 
-- When a folder finishes (post-order `FTS_DP`), child folders under **1 MB** are merged
+- When a folder finishes, child folders under **1 MB** are merged
   into the parent's `hiddenCount` / `hiddenSize` ("N smaller items" in the Explorer).
 - Files under **25 MB** are never stored as nodes, only added to their folder's size.
 - Inside a detected generated folder (for example `node_modules`) no nodes are created at
   all; sizes are summed into that folder.
 
-Measured on a home folder with 3.4 million files: about 90 s, 37 MB peak memory.
+Measured on a developer folder with 2.15 million files (15-core Mac, warm cache): about 9 s,
+against 43 s for a single-threaded walk; the kept tree was 4,469 nodes, about 2 MB.
 
 ### Unreadable folders
 
-`FTS_DNR` / `FTS_ERR` (permission denied, mostly protected app data without Full Disk Access)
-are counted and shown as "N items unreadable". The folder still closes correctly, because
-`fts` returns `FTS_DNR` in place of `FTS_DP`.
+Folders that can't be opened and entries whose attributes can't be read (permission denied,
+mostly protected app data without Full Disk Access) are counted and shown as "N items
+unreadable". Their parents still close correctly.
 
 ### Progress and cancel
 
-Every 2,000 entries the scanner checks a thread-safe cancel flag and, at most every 150 ms,
+The cancel flag is checked at the start of every folder, so a scan stops promptly. Every
+4,000 entries a task hands its counts over and, at most every 150 ms,
 reports files, bytes and the current folder to the UI. A cancelled scan keeps the partial
 results.
 

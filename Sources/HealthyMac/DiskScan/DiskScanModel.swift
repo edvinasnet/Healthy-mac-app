@@ -75,7 +75,10 @@ final class DiskScanModel {
     var junkSelectedSize: Int64 { junk.filter { junkSelected.contains($0.id) }.reduce(0) { $0 + $1.node.size } }
     var largeSelectedSize: Int64 { largeFiles.filter { largeSelected.contains($0.path) }.reduce(0) { $0 + $1.size } }
 
-    var volume: (total: Int64, free: Int64)? { DiskScanner.volumeInfo(for: NSHomeDirectory()) }
+    /// Cached: asking the volume takes about 10 ms, too slow for every redraw.
+    private(set) var volume = DiskScanner.volumeInfo(for: NSHomeDirectory())
+
+    func refreshVolume() { volume = DiskScanner.volumeInfo(for: NSHomeDirectory()) }
 
     // MARK: - Scanning
 
@@ -111,19 +114,18 @@ final class DiskScanModel {
         current = nil
 
         Task {
-            let res = await Task.detached {
-                DiskScanner.scan(root: root, alias: alias, cancel: token) { p in
-                    Task { @MainActor [weak self] in
-                        if self?.isScanning == true { self?.progress = p }
-                    }
+            let res = await DiskScanner.scan(root: root, alias: alias, cancel: token) { p in
+                Task { @MainActor [weak self] in
+                    if self?.isScanning == true { self?.progress = p }
                 }
-            }.value
+            }
             result = res
             junk = res.junk
             largeFiles = res.largeFiles
             current = res.root
             isScanning = false
             revision += 1
+            refreshVolume()
         }
     }
 
@@ -177,6 +179,7 @@ final class DiskScanModel {
             largeSelected = largeSelected.filter { !isGone($0) }
             isRemoving = false
             revision += 1
+            refreshVolume()
 
             var message = res.summary + "\nFreed \(FileSize.format(freed))."
             if useTrash { message += "\nSpace is reclaimed when you empty the Trash." }

@@ -20,7 +20,7 @@ Sources/HealthyMac/
     Remover.swift          Quits apps, moves to Trash / deletes, falls back to admin
     UninstallerModel.swift State for the Applications and Leftover Files screens
   Processes/
-    ProcessScanner.swift   ps + libproc + lsof → categorised process list; ProcessKiller
+    ProcessScanner.swift   ps + libproc → categorised process list; ProcessKiller
     DockerClient.swift     Wraps the docker CLI (ps, stats, stop/kill/…)
     ProcessModels.swift    State for the Processes and Docker screens
   Status/
@@ -49,7 +49,7 @@ Sources/HealthyMac/
 - **Models** are `@MainActor @Observable` classes. They own UI state (lists, selection, busy
   flags) and start background work.
 - **Engines** are stateless `enum`s with synchronous functions. They do blocking I/O (file
-  system walks, `ps`, `lsof`, `docker`) and are always called from `Task.detached`, so the UI
+  system walks, `ps`, `docker`) and are always called from `Task.detached`, so the UI
   never blocks.
 - **Core** has the low-level helpers shared by everything.
 
@@ -76,6 +76,8 @@ Exceptions:
   the background and written back, so big folders don't delay the list.
 - Long-running screens (Processes every 3 s, Docker every 5 s) run a refresh loop that starts in
   `onAppear` and is cancelled in `onDisappear`, so nothing polls while the screen is hidden.
+  The loops also skip their work while no HealthyMac window is on screen (minimised, hidden,
+  covered, on another desktop — `AppVisibility.isVisible`).
   A refresh is skipped if the previous one is still running.
 
 ## Language mode

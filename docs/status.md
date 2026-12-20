@@ -1,8 +1,8 @@
 # Status
 
 A live overview of the Mac: one health score, eight cards and the apps using the most memory
-or CPU. Readings are taken every 2 seconds while the screen is visible and stop when you leave
-it. Nothing is stored; the small charts show the last 2 minutes.
+or CPU. Readings are taken every 2 seconds while the screen is open and a HealthyMac window is on
+screen; they stop when you leave it or when the window is hidden or covered. Nothing is stored; the small charts show the last 2 minutes.
 
 ## Where the numbers come from — `Status/SystemStats.swift`
 

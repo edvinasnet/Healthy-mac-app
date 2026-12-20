@@ -134,9 +134,9 @@ Both have shortcut buttons in the app (sidebar banner and Settings ⌘,).
 ```
 Sources/HealthyMac/
   Core/          Shell (process runner + admin prompt), SafetyGuard, FileSize, Permissions
-  DiskScan/      DiskScanner (fts walk, pruned size tree), JunkRules, DiskScanModel
+  DiskScan/      DiskScanner (parallel bulk walk, pruned size tree), JunkRules, DiskScanModel
   Uninstaller/   AppScanner, LeftoverFinder, OrphanFinder, Remover, UninstallerModel
-  Processes/     ProcessScanner (ps + lsof + libproc), ProcessKiller, DockerClient, models
+  Processes/     ProcessScanner (ps + libproc), ProcessKiller, DockerClient, models
   Views/         SwiftUI views
 ```
 

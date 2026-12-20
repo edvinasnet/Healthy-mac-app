@@ -21,7 +21,7 @@ final class SelfMonitor {
         loop = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                sample()
+                if AppVisibility.isVisible { sample() }
             }
         }
     }

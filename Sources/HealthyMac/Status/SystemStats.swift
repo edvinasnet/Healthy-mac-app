@@ -73,7 +73,7 @@ struct SystemSnapshot: Sendable {
 }
 
 enum SystemSampler {
-    static func snapshot() -> SystemSnapshot {
+    static func snapshot(includeDisk: Bool = true) -> SystemSnapshot {
         var s = SystemSnapshot()
         s.cpu = cpuTicks()
         var loads = [Double](repeating: 0, count: 3)
@@ -81,7 +81,7 @@ enum SystemSampler {
         s.gpu = gpuUtilization()
         s.memory = memory()
         s.battery = battery()
-        s.disk = DiskScanner.volumeInfo(for: NSHomeDirectory())
+        if includeDisk { s.disk = DiskScanner.volumeInfo(for: NSHomeDirectory()) }
         s.net = netCounters()
         s.thermal = ProcessInfo.processInfo.thermalState
         return s

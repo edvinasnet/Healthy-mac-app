@@ -2,7 +2,7 @@
 
 ## Scanning — `ProcessScanner.scan()`
 
-One refresh (every 3 s while the Processes screen is visible) does:
+One refresh (every 3 s while the Processes screen is open and a HealthyMac window is on screen) does:
 
 1. **Process list:** `/bin/ps -axww -o pid=,ppid=,user=,%cpu=,rss=,etime=,command=`.
    Each line is split into at most 7 fields, so the full command line (with spaces) stays
@@ -10,11 +10,14 @@ One refresh (every 3 s while the Processes screen is visible) does:
 2. **Executable name:** `proc_pidpath()` (libproc) gives the real executable path, which
    handles app paths with spaces. If that fails (other users' processes), the first word of the
    command is used.
-3. **Listening ports:** `lsof -nP -iTCP -sTCP:LISTEN -Fpn` → map pid → ports.
+3. **Listening ports:** read from the kernel with libproc (`proc_pidinfo` lists a process's
+   open files, `proc_pidfdinfo` describes each socket) → TCP sockets in the listening state.
+   This is what `lsof -iTCP -sTCP:LISTEN` does, without starting `lsof`.
 4. **Categorise** every process (below).
-5. **Working folder:** for categorised processes only, a single
-   `lsof -a -d cwd -p <pid,pid,…> -Fpn`. This is how the Folder column shows *which project* a
-   `node` or `python` process belongs to.
+5. **Working folder:** for categorised processes only, `proc_pidinfo(PROC_PIDVNODEPATHINFO)`.
+   This is how the Folder column shows *which project* a `node` or `python` process belongs to.
+
+A refresh takes about 130 ms; `ps` is the only tool it starts.
 
 HealthyMac's own process is excluded. Processes owned by other users (root) show up, but
 their ports and folders are only visible with root, so those columns may be empty.

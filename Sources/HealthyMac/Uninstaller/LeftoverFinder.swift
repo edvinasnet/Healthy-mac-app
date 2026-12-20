@@ -269,7 +269,9 @@ enum LeftoverFinder {
             return nil
         }
         let nb = normalize(base)
-        if nb.count >= 3, ctx.names.contains(nb) { return .likely }
+        // ~/.config holds hand-written settings of command-line tools (git, gcloud, ssh
+        // helpers…). A matching name alone is not enough to tick one for deletion.
+        if nb.count >= 3, ctx.names.contains(nb) { return root.kind == "Configuration" ? .vendor : .likely }
         if nb.count >= 3, ctx.weakNames.contains(nb) { return .vendor }
         if root.kind == "Group Containers", let team = ctx.teamID, base.hasPrefix(team + ".") { return .vendor }
         if let v = ctx.vendorPrefix, base.hasPrefix(v) { return .vendor }

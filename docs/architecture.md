@@ -23,6 +23,9 @@ Sources/HealthyMac/
     ProcessScanner.swift   ps + libproc → categorised process list; ProcessKiller
     DockerClient.swift     Wraps the docker CLI (ps, stats, stop/kill/…)
     ProcessModels.swift    State for the Processes and Docker screens
+  Optimize/
+    OptimizeTasks.swift    maintenance jobs (fixed commands), root script builder and parser
+    OptimizeModel.swift    runs ticked jobs: user tools first, then one admin prompt
   Status/
     SystemStats.swift      CPU, GPU, memory, battery, network readings (kernel + IOKit)
     HealthCheck.swift      health score and the reasons behind it

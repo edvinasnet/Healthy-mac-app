@@ -12,6 +12,9 @@ Native macOS (SwiftUI) utility:
   regenerable folders (`node_modules`, `.next`, Rust `target`, Gradle/Flutter `build`, `Pods`, `.venv`,
   DerivedData, npm/pnpm/pip/Homebrew/Gradle caches, AI model stores…) with their age, files of 100 MB or more,
   and an explorer with a treemap to see at a glance which folders take the space and drill into them.
+- **Optimize** – maintenance jobs with a plain description of what each one fixes: flush the DNS cache,
+  rebuild the app database, clear Quick Look previews, remove crash reports; optionally restart Finder and
+  Dock, free inactive memory, rebuild the Spotlight index, delete local Time Machine snapshots.
 - **Status** – live overview of the Mac: a health score with the reasons behind it, CPU, GPU, memory,
   battery, disk, network and thermal state, plus the apps using the most memory or CPU.
 - **Processes** – live list of dev/AI processes, categorised: AI agents (Claude Code, Codex, Aider,

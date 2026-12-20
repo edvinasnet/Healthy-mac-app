@@ -107,10 +107,21 @@ Files of **100 MB or more**, largest first, with hints for known types:
 
 ## Explorer
 
-Browse the pruned tree: folders sorted by size, a bar and percentage of the parent, a
-breadcrumb to jump back. Click a folder to open it. The context menu offers Reveal in Finder,
-Copy Path and Move to Trash / Delete. Generated folders are marked with their kind and aren't
+Browse the pruned tree with a breadcrumb to jump back. Two layouts, switched at the top right:
+
+- **Map** (default) – a treemap: every item in the folder is a tile whose area is its share of
+  the folder, so the biggest space users are obvious at a glance. Up to 40 items of at least
+  0.4% get their own tile; the rest share one "N smaller items" tile. Orange marks an item
+  that takes more than half of the folder, purple a generated folder, teal a file; a stronger tint means a bigger share.
+- **List** – rows sorted by size with a bar and percentage of the parent.
+
+Click a folder to open it. The context menu offers Reveal in Finder, Copy Path and Move to
+Trash / Delete in both layouts. Generated folders are marked with their kind and aren't
 expanded (their contents weren't stored).
+
+The tile layout is `Treemap.layout` (`DiskScan/Treemap.swift`), a squarified treemap: tiles
+are placed in rows along the shorter side of the remaining space, and a row is closed as soon
+as adding the next tile would make its worst tile less square.
 
 ## Deleting
 

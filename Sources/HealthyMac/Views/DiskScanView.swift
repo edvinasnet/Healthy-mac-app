@@ -340,14 +340,35 @@ private struct LargeFileRow: View {
 struct ExplorerView: View {
     @Bindable var model: DiskScanModel
     @AppStorage("useTrash") private var useTrash = true
+    @AppStorage("explorerLayout") private var layout = "map"
     @State private var pendingDelete: DirNode?
 
     var body: some View {
         let _ = model.revision
         if let node = model.current ?? model.result?.root {
             VStack(spacing: 0) {
-                breadcrumb(node)
+                HStack(spacing: 0) {
+                    if node.parent != nil {
+                        Button { model.current = node.parent } label: { Image(systemName: "chevron.left") }
+                            .buttonStyle(.borderless)
+                            .help("Up one folder")
+                            .padding(.leading, 10)
+                    }
+                    breadcrumb(node)
+                    Picker("Layout", selection: $layout) {
+                        Label("Map", systemImage: "square.grid.2x2").tag("map")
+                        Label("List", systemImage: "list.bullet").tag("list")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .padding(.trailing, 10)
+                    .help("Map: tiles sized by disk use. List: rows sorted by size.")
+                }
                 Divider()
+                if layout == "map" {
+                    TreemapView(node: node, open: { model.current = $0 }, menu: { AnyView(menu(for: $0)) })
+                } else {
                 List {
                     if let parent = node.parent {
                         Button { model.current = parent } label: {
@@ -369,6 +390,7 @@ struct ExplorerView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                }
                 }
             }
             .confirmationDialog(
@@ -435,17 +457,21 @@ struct ExplorerView: View {
                 model.current = child
             }
         }
-        .contextMenu {
-            Button("Reveal in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: child.path)])
-            }
-            Button("Copy Path") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(child.path, forType: .string)
-            }
-            Divider()
-            Button(useTrash ? "Move to Trash…" : "Delete…", role: .destructive) { pendingDelete = child }
-        }
+        .contextMenu { menu(for: child) }
         .help(child.isFile ? child.path : "\(child.path)\nClick to open")
+    }
+
+    /// Actions for one item, shared by list rows and map tiles.
+    @ViewBuilder
+    private func menu(for child: DirNode) -> some View {
+        Button("Reveal in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: child.path)])
+        }
+        Button("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(child.path, forType: .string)
+        }
+        Divider()
+        Button(useTrash ? "Move to Trash…" : "Delete…", role: .destructive) { pendingDelete = child }
     }
 }

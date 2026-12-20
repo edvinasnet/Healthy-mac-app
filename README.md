@@ -12,6 +12,8 @@ Native macOS (SwiftUI) utility:
   regenerable folders (`node_modules`, `.next`, Rust `target`, Gradle/Flutter `build`, `Pods`, `.venv`,
   DerivedData, npm/pnpm/pip/Homebrew/Gradle caches, AI model stores…) with their age, files of 100 MB or more,
   and an explorer with a treemap to see at a glance which folders take the space and drill into them.
+- **Status** – live overview of the Mac: a health score with the reasons behind it, CPU, GPU, memory,
+  battery, disk, network and thermal state, plus the apps using the most memory or CPU.
 - **Processes** – live list of dev/AI processes, categorised: AI agents (Claude Code, Codex, Aider,
   Ollama, Gemini CLI, MCP servers…), Docker/VMs, Node/JS, Python, anything listening on a TCP port.
   Shows CPU, RAM, ports, uptime and the **project folder** (cwd). Terminate / force kill / kill whole tree.

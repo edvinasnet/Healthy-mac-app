@@ -23,6 +23,11 @@ Sources/HealthyMac/
     ProcessScanner.swift   ps + libproc + lsof → categorised process list; ProcessKiller
     DockerClient.swift     Wraps the docker CLI (ps, stats, stop/kill/…)
     ProcessModels.swift    State for the Processes and Docker screens
+  Status/
+    SystemStats.swift      CPU, GPU, memory, battery, network readings (kernel + IOKit)
+    HealthCheck.swift      health score and the reasons behind it
+    ProcessGroups.swift    processes grouped by app for the top list
+    StatusModel.swift      2-second sampling loop, history for the small charts
   Views/                   SwiftUI views, one per screen + shared rows/badges
 ```
 

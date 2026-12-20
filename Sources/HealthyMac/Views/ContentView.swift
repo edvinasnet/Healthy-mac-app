@@ -4,6 +4,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case apps = "Applications"
     case orphans = "Leftover Files"
     case disk = "Disk Scan"
+    case status = "Status"
     case processes = "Processes"
     case docker = "Docker"
 
@@ -14,6 +15,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .apps: "square.grid.2x2"
         case .orphans: "doc.badge.ellipsis"
         case .disk: "internaldrive"
+        case .status: "gauge.with.dots.needle.50percent"
         case .processes: "cpu"
         case .docker: "shippingbox"
         }
@@ -25,6 +27,7 @@ struct ContentView: View {
     let processes: ProcessModel
     let docker: DockerModel
     let disk: DiskScanModel
+    let status: StatusModel
 
     @State private var selection: SidebarItem? = .apps
     @State private var hasFDA = Permissions.hasFullDiskAccess
@@ -39,6 +42,7 @@ struct ContentView: View {
                     row(.disk)
                 }
                 Section("Activity") {
+                    row(.status)
                     row(.processes)
                     row(.docker)
                 }
@@ -67,6 +71,7 @@ struct ContentView: View {
             case .apps: AppsView(model: uninstaller)
             case .orphans: OrphansView(model: uninstaller)
             case .disk: DiskScanView(model: disk)
+            case .status: StatusView(model: status)
             case .processes: ProcessesView(model: processes)
             case .docker: DockerView(model: docker)
             }

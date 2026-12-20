@@ -8,10 +8,11 @@ struct HealthyMacApp: App {
     @State private var processes = ProcessModel()
     @State private var docker = DockerModel()
     @State private var disk = DiskScanModel()
+    @State private var status = StatusModel()
 
     var body: some Scene {
         WindowGroup("HealthyMac") {
-            ContentView(uninstaller: uninstaller, processes: processes, docker: docker, disk: disk)
+            ContentView(uninstaller: uninstaller, processes: processes, docker: docker, disk: disk, status: status)
                 .frame(minWidth: 1000, minHeight: 620)
         }
 
